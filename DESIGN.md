@@ -746,7 +746,74 @@ python3 my_custom_analysis.py sequences.json
 
 ---
 
+## Wave 5：Recipe Search 质量指标（v2.7）
+
+### 背景
+
+0424/0425 eval 报告的 recipe 搜索行为分析是通过临时 Python 脚本完成的。Wave 5 将这些分析固化为 `analyze_run.py --ops` 的标准输出，未来所有 eval 自动产生。
+
+### 新增指标
+
+#### `recipe_search_quality`（聚合，来自 `_aggregate_ops()`）
+
+| 字段 | 说明 |
+|------|------|
+| `total_searches` | 本次 run 所有 recipe search 命令总数 |
+| `syntax_error_count` | 返回 MISSING_REQUIRED_FLAG / unknown flag / unknown command 的搜索次数 |
+| `syntax_error_rate` | syntax_error_count / total_searches |
+| `correct_hit_count` | 搜索结果匹配预期协议的次数（需有 TASK_EXPECTED_PROTOCOL 映射） |
+| `wrong_recipe_count` | 搜索结果返回了错误协议的次数 |
+| `hit_unverified_count` | 搜索返回结果但无 EVAL tag 映射，无法验证正确性 |
+| `library_precision` | correct_hit / (correct_hit + wrong_recipe)，分母为已分类命中 |
+| `classified_hits` | correct_hit + wrong_recipe（已分类命中总数） |
+| `first_attempt_success_rate` | 有搜索的 traces 中，第一次搜索不是 syntax_error 的比例 |
+| `keywords_usage_rate` | 带 --keywords 参数的搜索 / total_searches |
+| `avg_query_length` | 所有非错误搜索的 --query 字符串平均长度 |
+
+#### `recipe_timing`（聚合）
+
+| 字段 | 说明 |
+|------|------|
+| `P1_rate` | 先搜再提交 pact 的 trace 比例（正常路径） |
+| `P2_rate` | 没有搜索就直接提交 pact 的 trace 比例 |
+| `P3_rate` | 先提交 pact 再搜索的 trace 比例（逆序，通常是错误） |
+| `counts` | P1/P2/P3 各自的 trace 数量 |
+
+#### `pact_token_in`（聚合）
+
+| 字段 | 说明 |
+|------|------|
+| `error_count` | pact submit 输出中包含 "token_in" 的次数 |
+| `pact_submit_errors` | pact submit 返回错误的总次数（code/error/success=false） |
+| `error_rate` | error_count / pact_submit_errors |
+
+### 实现细节
+
+**`_classify_recipe_search(subcmd, output, eval_tag)`**：
+- 输入：命令字符串 + 输出 dict/str + eval_tag（如 "E2E-SXNN"）
+- 输出：`(classification, recipe_name_or_None)`
+- 分类：syntax_error > no_results > correct_hit > wrong_recipe > hit_unverified > other_error
+- `hit_unverified`：搜索有结果但 eval_tag 不在 TASK_EXPECTED_PROTOCOL 映射中
+
+**`TASK_EXPECTED_PROTOCOL` 可扩展设计**：
+- 内建映射：`_TASK_EXPECTED_PROTOCOL_BUILTIN`（当前 7 个 recipe-test-v3 任务）
+- 外部配置：`task_protocols.json`（与 analyze_run.py 同目录），格式为 `{"E2E-XXXX": "protocol_keyword"}`
+- 新 eval 任务时，在 task_protocols.json 中添加即可，无需修改脚本
+
+**pact submit 输出格式 Bug（已修复）**：
+- Langfuse 有时将 pact 命令输出存为多个 JSON 对象拼接的字符串
+- `json.loads()` 在这种情况下抛出 "Extra data" 错误
+- 修复：改用 `json.JSONDecoder().raw_decode()` 只解析第一个 JSON 对象
+
+**compare 模式 --ops 支持**：
+- `--compare key1 key2 --ops` 时，输出包含：
+  - `ops_metrics`：compare run 的聚合指标
+  - `comparison.base_ops_metrics`：base run 的聚合指标
+
+---
+
 ## 变更历史
+
 
 | 版本 | 日期 | 变更 |
 |------|------|------|
@@ -757,3 +824,4 @@ python3 my_custom_analysis.py sequences.json
 | 2.3 | 2026-04-25 | 数据验证修正：P3 repeated_commands 拆分为 same_args vs diff_args，聚合指标改为 repeated_same_args_rate；P4 halt_point 增加"全部失败"条件（retry ≠ halt）；记录两个误判来源及修复方案 |
 | 2.4 | 2026-04-25 | Wave 3：新增 4 个评测对比指标（pact_first_submit_success_rate / recipe_search_coverage / tx_landing_rate / caw_commands_per_trace），用于跨批次验证 SKILL.md 改动效果 |
 | 2.5 | 2026-04-25 | Wave 4：两层缓存和持久化设计（per-trace commands.json + per-run analysis.json），默认自动缓存，支持 --no-cache 强制重算，schema_version 版本控制 |
+| 2.7 | 2026-04-27 | Wave 5：Recipe search 质量指标（`recipe_search_quality` + `recipe_timing` + `pact_token_in`）；`_classify_recipe_search()` 分类器（correct_hit/wrong_recipe/hit_unverified/syntax_error/no_results/other_error）；`TASK_EXPECTED_PROTOCOL` 可扩展（内建 + `task_protocols.json` 外部配置）；修复 pact submit 输出为多 JSON 对象拼接字符串时 `json.loads()` 失败问题（改用 `raw_decode()`）；compare 模式支持 `--ops`（base_ops_metrics + compare ops_metrics） |

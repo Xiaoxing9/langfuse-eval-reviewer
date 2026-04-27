@@ -30,7 +30,39 @@ PARTIAL_THRESHOLD = 0.75   # score >= PARTIAL_THRESHOLD → PASS; >= PASS_THRESH
 GRADE_THRESHOLDS = [(90, "A"), (75, "B"), (60, "C"), (45, "D"), (0, "F")]
 PRIMARY_SCORE_PRIORITY = ["task_success", "success", "pass"]
 METRIC_SUFFIXES = ("_count", "_seconds", "_duration", "_source")
-SCHEMA_VERSION = "2.6"  # bump when cache format changes to force recompute
+SCHEMA_VERSION = "2.7"  # bump when cache format changes to force recompute
+
+# Task-to-expected-protocol mapping for recipe correctness classification.
+# Keyed by EVAL tag (e.g. "E2E-SXNN"); value is a substring expected in the recipe name.
+# Used by _classify_recipe_search() when the eval tag is available.
+#
+# To extend: add entries to task_protocols.json in the same directory as this script.
+# Format: {"E2E-XXXX": "protocol_keyword", ...}
+# Entries in the JSON file override built-in defaults below.
+_TASK_EXPECTED_PROTOCOL_BUILTIN: dict[str, str] = {
+    "E2E-SXNN": "aave",
+    "E2E-LQED": "uniswap",
+    "E2E-LA62": "uniswap",
+    "E2E-B7DJ": "aave",
+    "E2E-8TUW": "weth",
+    "E2E-7KSR": "weth",
+    "E2E-0HEG": "uniswap",
+}
+
+def _load_task_protocol_map() -> dict[str, str]:
+    """Load task-to-protocol mapping, merging built-ins with optional task_protocols.json."""
+    mapping = dict(_TASK_EXPECTED_PROTOCOL_BUILTIN)
+    config_path = Path(__file__).parent / "task_protocols.json"
+    try:
+        if config_path.exists():
+            extra = json.loads(config_path.read_text())
+            if isinstance(extra, dict):
+                mapping.update(extra)
+    except Exception:
+        pass
+    return mapping
+
+TASK_EXPECTED_PROTOCOL: dict[str, str] = _load_task_protocol_map()
 
 import re
 
@@ -850,6 +882,64 @@ def _determine_status(command_type: str, out: dict | str, out_str: str) -> str:
     return "unknown"
 
 
+def _classify_recipe_search(
+    subcmd: str, output, eval_tag: str = ""
+) -> tuple[str, str | None]:
+    """Classify a single recipe search result.
+
+    Returns (classification, recipe_name_or_none):
+      syntax_error  — missing --query, unknown command/flag (MISSING_REQUIRED_FLAG)
+      no_results    — search succeeded but count == 0
+      correct_hit   — results returned; recipe name matches expected protocol
+      wrong_recipe  — results returned; recipe name does NOT match expected protocol
+      other_error   — server error, help text output, or unexpected structure
+    """
+    # Error response from the CLI
+    if isinstance(output, dict) and (output.get("error") or output.get("code")):
+        code = str(output.get("code", ""))
+        msg = str(output.get("message", "") or "")
+        if (
+            "MISSING_REQUIRED_FLAG" in code
+            or "unknown command" in msg
+            or "unknown flag" in msg
+        ):
+            return "syntax_error", None
+        return "other_error", None
+
+    # Non-dict output (e.g. CLI help text printed to stdout, shell redirect artefacts)
+    if not isinstance(output, dict) or "result" not in output:
+        return "other_error", None
+
+    # Extract result count
+    try:
+        data = (output.get("result") or {}).get("data") or {}
+        count = data.get("count") or 0
+        if not count:
+            return "no_results", None
+
+        # Extract recipe name from first result's YAML content
+        results = data.get("results") or []
+        recipe_name: str | None = None
+        if results:
+            content = str(results[0].get("content") or "")
+            m = re.search(r"^name:\s*(\S+)", content, re.MULTILINE)
+            if m:
+                recipe_name = m.group(1)
+
+        # Classify correctness only when a mapping entry exists for this task.
+        # Unknown eval tags yield "hit_unverified" so they don't pollute precision metrics.
+        if recipe_name and eval_tag and eval_tag in TASK_EXPECTED_PROTOCOL:
+            expected = TASK_EXPECTED_PROTOCOL[eval_tag].lower()
+            if expected in recipe_name.lower():
+                return "correct_hit", recipe_name
+            return "wrong_recipe", recipe_name
+
+        # No mapping available — mark as unverified (hit but correctness unknown)
+        return "hit_unverified", recipe_name
+    except Exception:
+        return "other_error", None
+
+
 def extract_command_sequence(trace_raw: dict) -> dict:
     """Extract a structured, time-ordered command sequence from a trace.
 
@@ -996,6 +1086,20 @@ def extract_ops_metrics(trace_raw: dict) -> dict:
     util_fails = 0
     tx_calls = 0
 
+    # --- Recipe search detail (v2.7) ---
+    # Extract EVAL tag from first command's obs_name
+    eval_tag = ""
+    if commands:
+        m = re.search(r"\[EVAL:(E2E-[A-Z0-9]+)\]", commands[0].get("obs_name", ""))
+        if m:
+            eval_tag = m.group(1)
+
+    recipe_search_details: list[dict] = []
+    first_recipe_idx: int | None = None
+    first_pact_submit_idx: int | None = None
+    pact_token_in_errors = 0
+    pact_submit_errors = 0
+
     for cmd in commands:
         ct = cmd["command_type"]
         out = cmd["output"]
@@ -1007,6 +1111,32 @@ def extract_ops_metrics(trace_raw: dict) -> dict:
                 code = out.get("code", "unknown") if isinstance(out, dict) else "unknown"
                 pact_error_codes[code] = pact_error_codes.get(code, 0) + 1
 
+            # Track pact submit specifically for recipe timing and token_in detection.
+            # Note: raw Langfuse traces often store pact output as a JSON string, not a dict,
+            # so we must handle both when detecting errors and token_in.
+            if "submit" in cmd.get("subcmd", ""):
+                out_str = json.dumps(out) if isinstance(out, dict) else str(out)
+                if first_pact_submit_idx is None:
+                    first_pact_submit_idx = cmd["index"]
+                # Detect actual pact submit error (handles both dict and string output).
+                # Use raw_decode() because Langfuse sometimes stores multiple JSON objects
+                # concatenated in one string, making json.loads() fail with 'Extra data'.
+                _out_for_check = out
+                if not isinstance(out, dict):
+                    try:
+                        _out_for_check, _ = json.JSONDecoder().raw_decode(str(out).lstrip())
+                    except Exception:
+                        _out_for_check = {}
+                _is_submit_error = bool(
+                    _out_for_check.get("code")
+                    or _out_for_check.get("error")
+                    or _out_for_check.get("success") is False
+                )
+                if _is_submit_error:
+                    pact_submit_errors += 1
+                if "token_in" in out_str.lower():
+                    pact_token_in_errors += 1
+
         elif ct == "recipe":
             recipe_searches += 1
             count = 0
@@ -1014,6 +1144,28 @@ def extract_ops_metrics(trace_raw: dict) -> dict:
                 count = (out.get("result", {}) or {}).get("data", {}).get("count", 0) or 0
             if count > 0:
                 recipe_found += 1
+
+            # Detailed recipe search classification (v2.7)
+            if first_recipe_idx is None:
+                first_recipe_idx = cmd["index"]
+
+            subcmd = cmd.get("subcmd", "")
+            classification, recipe_name = _classify_recipe_search(subcmd, out, eval_tag)
+
+            # Parse --query value from subcmd
+            qm = re.search(r'--query\s+["\']([^"\']+)["\']', subcmd)
+            query = qm.group(1) if qm else ""
+            has_keywords = "--keywords" in subcmd
+            has_chain = "--chain" in subcmd  # covers --chain and --chain-id
+
+            recipe_search_details.append({
+                "query": query,
+                "query_length": len(query),
+                "has_keywords": has_keywords,
+                "has_chain": has_chain,
+                "classification": classification,
+                "recipe_returned": recipe_name,
+            })
 
         elif ct == "schema":
             schema_queries += 1
@@ -1032,6 +1184,23 @@ def extract_ops_metrics(trace_raw: dict) -> dict:
         elif ct == "tx":
             tx_calls += 1
 
+    # Recipe timing pattern (v2.7):
+    #   P1 = recipe search before first pact submit (normal flow)
+    #   P2 = no recipe search at all
+    #   P3 = pact submit before first recipe search (wrong order)
+    if first_recipe_idx is None:
+        recipe_timing_pattern = "P2"
+    elif first_pact_submit_idx is None or first_recipe_idx < first_pact_submit_idx:
+        recipe_timing_pattern = "P1"
+    else:
+        recipe_timing_pattern = "P3"
+
+    # Whether the first recipe search succeeded (not a syntax error)
+    recipe_first_attempt_ok: bool = (
+        recipe_search_details[0]["classification"] != "syntax_error"
+        if recipe_search_details else True
+    )
+
     return {
         "pact_submits":    pact_submits,
         "pact_fails":      pact_fails,
@@ -1044,6 +1213,13 @@ def extract_ops_metrics(trace_raw: dict) -> dict:
         "util_calls":      util_calls,
         "util_fails":      util_fails,
         "tx_calls":        tx_calls,
+        # v2.7: recipe search detail
+        "eval_tag":                 eval_tag,
+        "recipe_search_details":    recipe_search_details,
+        "recipe_timing_pattern":    recipe_timing_pattern,
+        "recipe_first_attempt_ok":  recipe_first_attempt_ok,
+        "pact_token_in_errors":     pact_token_in_errors,
+        "pact_submit_errors":       pact_submit_errors,
     }
 
 
@@ -1068,6 +1244,13 @@ def _aggregate_ops(data_dir: Path, run_data: dict,
     all_has_recipe_search: list[bool] = []
     all_tx_landed: list[bool] = []
     all_caw_cmd_counts: list[int] = []
+    # v2.7: recipe search quality tracking
+    all_recipe_details: list[dict] = []  # flat list of search detail dicts across all traces
+    all_timing_patterns: list[str] = []  # per-trace P1/P2/P3
+    all_first_attempt_ok: list[bool] = []  # per-trace first-search-ok flags
+    total_pact_token_in_errors = 0
+    total_pact_submit_errors = 0
+    total_pact_submits_count = 0
 
     for item in run_data.get("run_items", []):
         tid = item.get("trace_id")
@@ -1134,6 +1317,16 @@ def _aggregate_ops(data_dir: Path, run_data: dict,
         )
         all_caw_cmd_counts.append(caw_count)
 
+        # --- v2.7: recipe search quality signals ---
+        all_recipe_details.extend(ops.get("recipe_search_details", []))
+        all_timing_patterns.append(ops.get("recipe_timing_pattern", "P2"))
+        # Only record first_attempt_ok for traces that actually searched
+        if ops.get("recipe_searches", 0) > 0:
+            all_first_attempt_ok.append(ops.get("recipe_first_attempt_ok", True))
+        total_pact_token_in_errors += ops.get("pact_token_in_errors", 0)
+        total_pact_submit_errors += ops.get("pact_submit_errors", 0)
+        total_pact_submits_count += ops.get("pact_submits", 0)
+
     n = len(all_ops) or 1
 
     def avg(field: str) -> float:
@@ -1147,6 +1340,24 @@ def _aggregate_ops(data_dir: Path, run_data: dict,
             error_codes[k] = error_codes.get(k, 0) + v
         for k, v in o["schema_by_cmd"].items():
             schema_top[k] = schema_top.get(k, 0) + v
+
+    # --- v2.7: recipe search quality aggregates ---
+    total_searches   = len(all_recipe_details)
+    syntax_errors    = [d for d in all_recipe_details if d["classification"] == "syntax_error"]
+    correct_hits     = [d for d in all_recipe_details if d["classification"] == "correct_hit"]
+    wrong_recipes    = [d for d in all_recipe_details if d["classification"] == "wrong_recipe"]
+    hit_unverified   = [d for d in all_recipe_details if d["classification"] == "hit_unverified"]
+    has_keywords     = [d for d in all_recipe_details if d["has_keywords"]]
+    # library_precision uses only searches where correctness could be determined
+    classified_hits  = len(correct_hits) + len(wrong_recipes)
+
+    # Avg query length (non-empty queries only — syntax errors have empty queries)
+    hit_queries = [d["query_length"] for d in all_recipe_details if d["query_length"] > 0]
+
+    # Timing pattern rates
+    n_traces = len(all_timing_patterns) or 1
+
+    # total_pact_submit_errors is already accumulated above (handles string-output pact responses)
 
     result = {
         "pact_submits_per_trace":   avg("pact_submits"),
@@ -1178,6 +1389,45 @@ def _aggregate_ops(data_dir: Path, run_data: dict,
             sum(all_tx_landed) / max(len(all_tx_landed), 1), 2),
         "caw_commands_per_trace":   round(
             sum(all_caw_cmd_counts) / max(len(all_caw_cmd_counts), 1), 1),
+        # v2.7: recipe search quality
+        "recipe_search_quality": {
+            "total_searches":              total_searches,
+            "syntax_error_count":          len(syntax_errors),
+            "syntax_error_rate":           round(len(syntax_errors) / max(total_searches, 1), 3),
+            "correct_hit_count":           len(correct_hits),
+            "wrong_recipe_count":          len(wrong_recipes),
+            "hit_unverified_count":        len(hit_unverified),
+            # library_precision = correct / (correct + wrong), excludes unverified
+            "library_precision":           round(
+                len(correct_hits) / max(classified_hits, 1), 3),
+            "classified_hits":             classified_hits,
+            "first_attempt_success_rate":  round(
+                sum(all_first_attempt_ok) / max(len(all_first_attempt_ok), 1), 3),
+            "keywords_usage_rate":         round(
+                len(has_keywords) / max(total_searches, 1), 3),
+            "avg_query_length":            round(
+                sum(hit_queries) / max(len(hit_queries), 1), 1),
+        },
+        "recipe_timing": {
+            "P1_rate": round(
+                sum(1 for p in all_timing_patterns if p == "P1") / n_traces, 3),
+            "P2_rate": round(
+                sum(1 for p in all_timing_patterns if p == "P2") / n_traces, 3),
+            "P3_rate": round(
+                sum(1 for p in all_timing_patterns if p == "P3") / n_traces, 3),
+            "counts":  {
+                "P1": sum(1 for p in all_timing_patterns if p == "P1"),
+                "P2": sum(1 for p in all_timing_patterns if p == "P2"),
+                "P3": sum(1 for p in all_timing_patterns if p == "P3"),
+            },
+        },
+        "pact_token_in": {
+            "error_count":        total_pact_token_in_errors,
+            # rate = token_in errors / all pact submit errors (correctly parses string outputs)
+            "pact_submit_errors": total_pact_submit_errors,
+            "error_rate":         round(
+                total_pact_token_in_errors / max(total_pact_submit_errors, 1), 3),
+        },
     }
 
     # --- Per-run cache: save aggregated result ---
@@ -1497,7 +1747,96 @@ def cmd_analyze(data_dir: Path, key: str, primary_score_arg: str | None) -> None
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 
-def cmd_compare(data_dir: Path, key1: str, key2: str, primary_score_arg: str | None) -> None:
+def _compute_ops_delta(base: dict, compare: dict) -> dict:
+    """Compute deterministic deltas between two ops_metrics blocks.
+
+    Only deltas for recipe quality and pact health — the metrics where
+    directional change is actionable. Raw counts are included for context.
+    """
+    def d(path: list[str], base_d=base, cmp_d=compare) -> dict | None:
+        """Extract a scalar from nested dict and compute delta."""
+        b, c = base_d, cmp_d
+        for k in path:
+            b = (b or {}).get(k)
+            c = (c or {}).get(k)
+        if b is None or c is None:
+            return None
+        try:
+            delta = round(float(c) - float(b), 4)
+            return {"base": b, "compare": c, "delta": delta,
+                    "trend": "improvement" if delta > 0.001 else ("regression" if delta < -0.001 else "neutral")}
+        except (TypeError, ValueError):
+            return None
+
+    result: dict = {}
+
+    # Recipe search quality
+    rsq: dict = {}
+    for field, positive_is_good in [
+        ("library_precision", True),
+        ("syntax_error_rate", False),
+        ("first_attempt_success_rate", True),
+        ("keywords_usage_rate", True),
+        ("avg_query_length", None),
+        ("total_searches", None),
+        ("syntax_error_count", None),
+        ("correct_hit_count", None),
+        ("wrong_recipe_count", False),
+    ]:
+        v = d(["recipe_search_quality", field])
+        if v is not None:
+            if positive_is_good is not None and v["delta"] != 0:
+                # Invert trend for metrics where lower is better
+                if not positive_is_good:
+                    v["trend"] = "improvement" if v["delta"] < -0.001 else ("regression" if v["delta"] > 0.001 else "neutral")
+            rsq[field] = v
+    if rsq:
+        result["recipe_search_quality"] = rsq
+
+    # Recipe timing
+    rt: dict = {}
+    for field in ["P1_rate", "P2_rate", "P3_rate"]:
+        v = d(["recipe_timing", field])
+        if v is not None:
+            rt[field] = v
+    if rt:
+        result["recipe_timing"] = rt
+
+    # Pact health
+    ph: dict = {}
+    for field, positive_is_good in [
+        ("error_count", False),
+        ("pact_submit_errors", False),
+        ("error_rate", False),
+    ]:
+        v = d(["pact_token_in", field])
+        if v is not None:
+            if positive_is_good is not None and v["delta"] != 0:
+                if not positive_is_good:
+                    v["trend"] = "improvement" if v["delta"] < -0.001 else ("regression" if v["delta"] > 0.001 else "neutral")
+            ph[field] = v
+    if ph:
+        result["pact_health"] = ph
+
+    # Core ops rates
+    for field, positive_is_good in [
+        ("pact_first_try_rate", True),
+        ("pact_first_submit_success_rate", True),
+        ("recipe_search_coverage", True),
+        ("tx_landing_rate", True),
+    ]:
+        v = d([field])
+        if v is not None:
+            if positive_is_good is not None and v["delta"] != 0:
+                if not positive_is_good:
+                    v["trend"] = "improvement" if v["delta"] < -0.001 else ("regression" if v["delta"] > 0.001 else "neutral")
+            result[field] = v
+
+    return result
+
+
+def cmd_compare(data_dir: Path, key1: str, key2: str, primary_score_arg: str | None,
+                include_ops: bool = False, no_cache: bool = False) -> None:
     """Compare two runs and print JSON result with comparison section."""
     # Load both runs
     run1 = analyze_run(data_dir, key1, primary_score_arg)
@@ -1605,6 +1944,16 @@ def cmd_compare(data_dir: Path, key1: str, key2: str, primary_score_arg: str | N
 
     # Append comparison to run2 output
     run2["comparison"] = comparison
+
+    # Optionally append ops metrics for both runs
+    if include_ops:
+        run1_data = load_json(data_dir / key1 / "data.json") or {}
+        run2_data = load_json(data_dir / key2 / "data.json") or {}
+        base_ops = _aggregate_ops(data_dir, run1_data, run_key=key1, no_cache=no_cache)
+        cmp_ops = _aggregate_ops(data_dir, run2_data, run_key=key2, no_cache=no_cache)
+        run2["ops_metrics"] = cmp_ops
+        run2["comparison"]["base_ops_metrics"] = base_ops
+        run2["comparison"]["ops_delta"] = _compute_ops_delta(base_ops, cmp_ops)
 
     print(json.dumps(run2, indent=2, ensure_ascii=False))
 
@@ -1870,7 +2219,8 @@ def main():
         cmd_batch(data_dir, args.batch, args.primary_score,
                   include_ops=args.ops, no_cache=args.no_cache)
     elif args.compare:
-        cmd_compare(data_dir, args.compare[0], args.compare[1], args.primary_score)
+        cmd_compare(data_dir, args.compare[0], args.compare[1], args.primary_score,
+                    include_ops=args.ops, no_cache=args.no_cache)
     elif args.key:
         if args.ops:
             data = analyze_run(data_dir, args.key, args.primary_score)

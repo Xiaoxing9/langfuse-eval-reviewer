@@ -1,18 +1,18 @@
 # Langfuse Eval Reviewer
 
-分析 Langfuse eval run，产出质量报告：通过率、PASS/PARTIAL/FAIL 三态、violation 模式、行为模式分析、改进方向。
+Analyzes a cached Langfuse eval run and produces a quality report: pass rate, PASS/PARTIAL/FAIL tiers, violation patterns, behavior pattern analysis, and improvement directions.
 
 ---
 
-## 快速开始
+## Quick Start
 
-### 方式 A — 直接触发 Skill（推荐）
+### Method A — Invoke Skill (recommended)
 
 ```
 /langfuse-eval-reviewer
 ```
 
-Skill 自动执行 5 个阶段，每个阶段开始时会显示进度标记：
+The skill executes 5 phases automatically, announcing each with a header:
 
 ```
 ━━ Phase 1 / 5 — Discover & Load ━━
@@ -22,45 +22,45 @@ Skill 自动执行 5 个阶段，每个阶段开始时会显示进度标记：
 ━━ Phase 5 / 5 — Write Report ━━
 ```
 
-### 方式 B — 直接调用脚本
+### Method B — Call the script directly
 
-适合需要精确控制输出格式，或在 CI/脚本中使用。
+For precise output control or CI/scripting use.
 
 ```bash
 DATA_DIR=~/.claude/skills/langfuse-viewer/script/data
 
-# 分析单个 run
+# Analyze a single run
 python3 analyze_run.py --data-dir $DATA_DIR --key <run_key>
 
-# 加上行为模式分析
+# Include behavior pattern analysis
 python3 analyze_run.py --data-dir $DATA_DIR --key <run_key> --ops
 
-# 提取命令序列（用于自定义分析）
+# Extract command sequences (for custom analysis)
 python3 analyze_run.py --data-dir $DATA_DIR --extract-commands <run_key>
 
-# 对比两个 run（基线 vs 新版本）
+# Compare two runs (baseline vs new)
 python3 analyze_run.py --data-dir $DATA_DIR --compare <key_baseline> <key_new>
 
-# 批量分析多个 run（输出 JSON 数组）
+# Batch analyze multiple runs (JSON array output)
 python3 analyze_run.py --data-dir $DATA_DIR --batch <key1> <key2> <key3> --ops
 
-# 列出所有已缓存的 run
+# List all cached runs
 python3 analyze_run.py --data-dir $DATA_DIR --list
 ```
 
 ---
 
-## 前置条件
+## Prerequisites
 
-### 凭证配置
+### Credentials
 
-凭证存储在：
+Credentials are stored at:
 
 ```
 ~/.claude/skills/langfuse-viewer/script/.env
 ```
 
-内容：
+Contents:
 
 ```bash
 LANGFUSE_PUBLIC_KEY=pk-lf-...
@@ -68,9 +68,9 @@ LANGFUSE_SECRET_KEY=sk-lf-...
 LANGFUSE_HOST=https://langfuse.1cobo.com
 ```
 
-### 拉取数据
+### Fetching Data
 
-Skill 依赖本地缓存（`langfuse-viewer` 的 `data/` 目录）。如果目标 run 未缓存，先拉取：
+The skill reads from the langfuse-viewer local cache (`data/` directory). If a run is not yet cached, fetch it first:
 
 ```bash
 python3 ~/.claude/skills/langfuse-viewer/script/browse.py \
@@ -79,52 +79,52 @@ python3 ~/.claude/skills/langfuse-viewer/script/browse.py \
 
 ---
 
-## 所有命令行参数
+## CLI Arguments
 
-| 参数 | 说明 |
-|------|------|
-| `--list` | 列出所有已缓存的 dataset run（key / name / item count） |
-| `--key <key>` | 分析单个 run，输出 JSON |
-| `--extract-commands <key>` | 提取所有 trace 的时序命令序列（JSON），用于自定义分析 |
-| `--compare <key1> <key2>` | 对比两个 run，key1=基线，key2=新版本 |
-| `--batch <key...>` | 批量分析，输出 JSON 数组，适合多模型横向对比 |
-| `--ops` | 在 `--key` / `--batch` 输出中附加 `ops_metrics`（含行为模式） |
-| `--no-cache` | 忽略 cache，强制从原始 trace 重新计算（**不写新 cache**，调试用） |
-| `--primary-score <name>` | 指定主评分（默认自动选择最低均值的评分） |
-| `--data-dir <path>` | 数据目录（默认 `~/.claude/skills/langfuse-viewer/script/data`）|
-| `--report-dir <path>` | 报告输出目录（默认 `<data-dir>/../reports/`） |
-| `--silent` | 跳过 Phase 4 问答，直接出报告 |
-| `--from-scores` | MCP 路径：从 stdin 读取评分 JSON，不需要本地文件 |
+| Argument | Description |
+|----------|-------------|
+| `--list` | List all cached dataset runs (key / name / item count) |
+| `--key <key>` | Analyze a single run, output JSON |
+| `--extract-commands <key>` | Extract chronological command sequences for all traces (JSON), for custom analysis |
+| `--compare <key1> <key2>` | Compare two runs; key1 = baseline, key2 = new version |
+| `--batch <key...>` | Batch analyze, output JSON array, useful for cross-model comparison |
+| `--ops` | Append `ops_metrics` (behavior patterns) to `--key` / `--batch` output |
+| `--no-cache` | Skip cache and force recompute from raw traces (does not write new cache; for debugging) |
+| `--primary-score <name>` | Specify primary score (default: auto-select lowest mean) |
+| `--data-dir <path>` | Data directory (default: `~/.claude/skills/langfuse-viewer/script/data`) |
+| `--report-dir <path>` | Report output directory (default: `<data-dir>/../reports/`) |
+| `--silent` | Skip Phase 4 questions, go straight to report |
+| `--from-scores` | MCP path: read scored JSON from stdin instead of local files |
 
 ---
 
-## 缓存机制（Wave 4）
+## Caching (Wave 4)
 
-`--ops` 模式默认启用两层本地 cache，避免重复遍历原始 trace：
+`--ops` mode uses two-layer local caching to avoid re-traversing raw traces:
 
 ```
 data/
 ├── {trace_id}/
-│   ├── data.json          ← 原始 trace（Langfuse 拉取）
-│   └── commands.json      ← command sequence 提取结果（自动生成）
+│   ├── data.json          ← raw trace (from Langfuse)
+│   └── commands.json      ← extracted command sequence (auto-generated)
 │
 └── {run_key}/
-    ├── data.json          ← 原始 run 元数据
-    └── analysis.json      ← 聚合的 ops_metrics + patterns（自动生成）
+    ├── data.json          ← raw run metadata
+    └── analysis.json      ← aggregated ops_metrics + patterns (auto-generated)
 ```
 
-**行为：**
-- 首次运行：计算后自动写入 cache（秒级以上）
-- 再次运行同一 run：直接读 `analysis.json`（~0.3s）
-- `schema_version` 字段控制失效：脚本版本升级时自动重算
+**Behavior:**
+- First run: computed and written to cache (seconds)
+- Subsequent runs on same data: reads `analysis.json` (~0.3s)
+- `schema_version` field controls invalidation: upgraded script version triggers automatic recompute
 
-**`--no-cache`：** 跳过 cache 强制重算（但不写新 cache），适合调试或验证结果。
+**`--no-cache`:** Skips cache and forces recompute (but does not write new cache). Use for debugging.
 
 ---
 
-## --ops 输出：行为模式分析
+## `--ops` Output: Behavior Pattern Analysis
 
-加上 `--ops` 后，`ops_metrics` 中包含 `patterns` 字段：
+With `--ops`, `ops_metrics` includes a `patterns` field:
 
 ```json
 {
@@ -132,7 +132,6 @@ data/
     "pact_submits_per_trace": 1.14,
     "schema_queries_per_trace": 0.86,
     "help_queries_per_trace": 0.57,
-    ...
     "patterns": {
       "help_schema": 0.14,
       "error_then_help": 0.43,
@@ -142,43 +141,80 @@ data/
     "pact_first_submit_success_rate": 0.86,
     "recipe_search_coverage": 0.80,
     "tx_landing_rate": 0.71,
-    "caw_commands_per_trace": 20.5
+    "caw_commands_per_trace": 20.5,
+    "recipe_search_quality": {
+      "library_precision": 0.875,
+      "syntax_error_rate": 0.0,
+      "first_attempt_success_rate": 1.0
+    },
+    "recipe_timing": { "P1_rate": 1.0, "P2_rate": 0.0, "P3_rate": 0.0 },
+    "pact_token_in": { "error_count": 2, "pact_submit_errors": 9, "error_rate": 0.222 }
   }
 }
 ```
 
-**4 个评测对比指标（跨批次比较用）：**
+**4 cross-batch comparison metrics:**
 
-| 指标 | 含义 | 验证什么 |
-|------|------|---------|
-| `pact_first_submit_success_rate` | 第一次 pact.submit 就成功的 trace 比例 | pact.md Bug B 修复效果（threshold 类型）|
-| `recipe_search_coverage` | 有 ≥1 次 recipe search 的 trace 比例 | SKILL.md 强制 recipe search 改动 |
-| `tx_landing_rate` | 最后一个 tx.call status ≠ error 的 trace 比例 | 端到端交易完成率 |
-| `caw_commands_per_trace` | 每 trace 非 system/file_read 命令总数 | 综合效率（比分类计数更准确）|
+| Metric | Meaning | Validates |
+|--------|---------|-----------|
+| `pact_first_submit_success_rate` | Traces where first pact.submit succeeded | pact.md threshold type fix |
+| `recipe_search_coverage` | Traces with ≥1 recipe search | SKILL.md forced recipe preflight |
+| `tx_landing_rate` | Traces where last tx.call status ≠ error | End-to-end tx completion rate |
+| `caw_commands_per_trace` | Non-system/file_read commands per trace | Overall efficiency |
 
-这 4 个指标从 command sequence **确定性计算**，不依赖 LLM judge，适合跨批次直接对比。
+All four are computed deterministically from the command sequence — no LLM judge dependency.
 
-**4 种 pattern 说明：**
+**Recipe search quality metrics (recipe evals):**
 
-| pattern | 含义 | 如果高说明什么 |
-|---------|------|----------------|
-| `help_schema` | help 和 schema 在同一 trace 中都出现 | Agent 在验证自己不确定的命令 |
-| `error_then_help` | error 后 3 步内出现 help/schema 查询（时序相关，非因果） | Agent 遇错后尝试查文档 |
-| `repeated_same_args` | 相同参数的命令被调用 ≥2 次 | Agent 有冗余重复行为（注意区分 retry vs 无意义重复） |
-| `halt_point` | 同一命令连续调用 ≥3 次且全部失败 | Agent 卡住，无法从错误中恢复 |
+| Metric | Meaning |
+|--------|---------|
+| `library_precision` | Correct hits / (correct + wrong); substring match against `TASK_EXPECTED_PROTOCOL` |
+| `syntax_error_rate` | Searches returning MISSING_REQUIRED_FLAG / unknown flag / unknown command |
+| `first_attempt_success_rate` | Traces where first search was not a syntax error |
+| `keywords_usage_rate` | Searches using `--keywords` flag |
+
+> **Extensibility:** Add new task-to-protocol mappings in `task_protocols.json` (same directory as script).
+> Format: `{"E2E-XXXX": "protocol_keyword"}`. No script changes needed.
+
+**4 behavior patterns:**
+
+| Pattern | Meaning | High rate implies |
+|---------|---------|-------------------|
+| `help_schema` | Both help and schema queried in same trace | Agent verifying uncertain commands |
+| `error_then_help` | Help/schema appears within 3 steps after error (temporal correlation, not causal) | Agent consulting docs after failure |
+| `repeated_same_args` | Same command with identical args called ≥2 times | Redundant repetition (distinguish retry vs. noise) |
+| `halt_point` | Same command called ≥3 consecutive times, all failing | Agent stuck, unable to recover from error |
 
 ---
 
-## --extract-commands 输出
+## `--compare --ops` Output: ops_delta
 
-提取每个 trace 的完整时序命令序列：
+When using `--compare key1 key2 --ops`, the output includes `comparison.ops_delta` with precomputed deltas — no manual subtraction needed:
+
+```json
+"ops_delta": {
+  "recipe_search_quality": {
+    "library_precision": { "base": 1.0, "compare": 0.875, "delta": -0.125, "trend": "regression" }
+  },
+  "pact_health": {
+    "error_count": { "base": 0, "compare": 2, "delta": 2.0, "trend": "regression" }
+  },
+  "pact_first_submit_success_rate": { "base": 0.14, "compare": 0.33, "delta": 0.19, "trend": "improvement" }
+}
+```
+
+---
+
+## `--extract-commands` Output
+
+Extracts full chronological command sequences for every trace:
 
 ```bash
 python3 analyze_run.py --data-dir $DATA_DIR \
   --extract-commands recipe-test-v3_eval-oc-recipe-with-doubao-20260424-1813
 ```
 
-输出：
+Output:
 
 ```json
 {
@@ -196,19 +232,15 @@ python3 analyze_run.py --data-dir $DATA_DIR \
           "subcmd": "recipe search --query ...",
           "status": "success",
           "start_time": "2026-04-24T10:14:41.017Z"
-        },
-        ...
+        }
       ],
-      "timing": {
-        "total_duration": 120.5,
-        "command_count": 20
-      }
+      "timing": { "total_duration": 120.5, "command_count": 20 }
     }
   ]
 }
 ```
 
-可以管道到自定义脚本做进一步分析：
+Pipe to custom scripts for further analysis:
 
 ```bash
 python3 analyze_run.py --data-dir $DATA_DIR \
@@ -219,7 +251,7 @@ python3 my_analysis.py sequences.json
 
 ---
 
-## 批量对比多模型
+## Batch Cross-Model Comparison
 
 ```bash
 python3 analyze_run.py --data-dir $DATA_DIR \
@@ -233,58 +265,61 @@ python3 analyze_run.py --data-dir $DATA_DIR \
 
 ---
 
-## 分析输出结构（5 个阶段）
+## Analysis Phases
 
-| 阶段 | 内容 |
-|------|------|
-| Phase 1: Discover & Load | 发现可用 run，加载数据（MCP 或本地缓存） |
-| Phase 2: Summary | 通过率、PASS/PARTIAL/FAIL 三态、分数分布、行为模式、失败维度 |
-| Phase 3: Failure Drill-Down | 最多 10 条失败 item：score、violations、input 摘要、judge 评语 |
-| Phase 4: Questions | 1-3 个聚焦问题（`--silent` 跳过） |
-| Phase 5: Write Report | 写 `reports/YYYY-MM-DD-<run>.md` |
+| Phase | Content |
+|-------|---------|
+| Phase 1: Discover & Load | Discover available runs, load data (MCP or local cache) |
+| Phase 2: Summary | Pass rate, PASS/PARTIAL/FAIL tiers, score distributions, behavior patterns, failure dimensions |
+| Phase 3: Failure Drill-Down | Up to 10 failing items: score, violations, input summary, judge comment |
+| Phase 4: Questions | 1–3 focused questions (`--silent` skips) |
+| Phase 5: Write Report | Write `reports/YYYY-MM-DD-<run>.md` |
 
 ---
 
-## 常见问题
+## FAQ
 
-**Q: `--list` 没有输出？**
-→ 只拉了 trace，没有拉 dataset run。运行 `browse.py --fetch dataset/run_name`。
+**Q: `--list` shows nothing?**
+→ Only traces were cached, not the dataset run. Run `browse.py --fetch dataset/run_name`.
 
-**Q: 自动选的 primary score 不对？**
-→ 加 `--primary-score caw.e2e_composite`（或其他分数名）。
+**Q: Auto-selected primary score is wrong?**
+→ Add `--primary-score caw.e2e_composite` (or another score name).
 
-**Q: 报告在哪里？**
+**Q: Where is the report?**
 → `~/.claude/skills/langfuse-viewer/script/reports/`
 
-**Q: 数据太旧，想重新拉取？**
-→ 删除 `data/<run_key>/` 目录后重新 `browse.py --fetch`。
+**Q: Data is stale, want to re-fetch?**
+→ Delete `data/<run_key>/` and re-run `browse.py --fetch`.
 
-**Q: `pattern.halt_point` 总是 0？**
-→ halt 只在"相同命令连续 ≥3 次且全部失败"时触发。大多数情况属于正常 retry，不会触发。
+**Q: `pattern.halt_point` is always 0?**
+→ Halt only triggers on "same command ≥3 consecutive times, all failing." Most cases are normal retries and won't trigger this.
+
+**Q: Recipe eval shows no quality metrics?**
+→ Add `--ops`. Recipe search quality metrics (`library_precision`, timing patterns) are only output with `--ops`.
 
 ---
 
-## 目录结构
+## Directory Structure
 
 ```
 langfuse-eval-reviewer/
-├── SKILL.md            # Skill 执行指令（给 AI 看）
-├── README.md           # 本文档（给人看）
-├── PRODUCT.md          # 产品定位和设计心智
-├── DESIGN.md           # analyze_run.py 架构设计文档
-├── CHANGELOG.md        # 变更历史
-├── analyze_run.py      # 核心分析脚本（1500+ 行）
-├── browse.py           # 数据拉取工具
+├── SKILL.md            # Skill execution instructions (for AI)
+├── README.md           # This document (for humans)
+├── PRODUCT.md          # Product rationale and design philosophy
+├── DESIGN.md           # analyze_run.py architecture design document
+├── CHANGELOG.md        # Change history
+├── analyze_run.py      # Core analysis script (2200+ lines)
+├── browse.py           # Data fetching tool
 ├── references/
-│   ├── prompts.md      # Phase 3/5 用的 LLM prompt 模板
-│   └── report-template.md  # 报告 Markdown 模板
-└── reports/            # 生成的报告（.gitignore）
+│   ├── prompts.md      # LLM prompt templates for Phase 3/5
+│   └── report-template.md  # Report Markdown template
+└── reports/            # Generated reports (gitignored)
 ```
 
 ---
 
-## 延伸阅读
+## Further Reading
 
-- [DESIGN.md](./DESIGN.md) — `analyze_run.py` 的架构设计，包括两层架构（CommandSequence + Pattern Detection）、command_type 分类表、pattern 设计决策
-- [PRODUCT.md](./PRODUCT.md) — 产品定位、Langfuse SDK 使用笔记、数据结构说明
-- [CHANGELOG.md](./CHANGELOG.md) — 每次功能变更记录
+- [DESIGN.md](./DESIGN.md) — Architecture design for `analyze_run.py`: two-layer architecture (CommandSequence + Pattern Detection), command_type classification table, pattern design decisions
+- [PRODUCT.md](./PRODUCT.md) — Product rationale, Langfuse SDK notes, data structure details
+- [CHANGELOG.md](./CHANGELOG.md) — Feature change history

@@ -266,7 +266,7 @@ trace = TraceWithFullDetails(**trace_data_raw.get("trace", trace_data_raw))
 | 只支持 `dataset_run` 类型 | 聚焦核心场景 | V2+ |
 | 只支持 NUMERIC 分数 | CATEGORICAL/BOOLEAN 边界复杂 | V2 |
 | 2 traces 不在缓存时分析不完整 | 依赖手动拉取 | V2 |
-| run-vs-run 对比只在 SKILL.md 展示阶段手动集成 | Phase 2 stats 尚未支持对比模式展示 | V2 |
+| ~~run-vs-run 对比只在 SKILL.md 展示阶段手动集成~~ | ✅ 已实现：`--compare --ops` 输出完整 ops_delta | 已解决 (v2.7) |
 | metric 识别靠名称后缀 | 没有 schema 可查 | 维持 V1 规则，除非 eval 框架改变命名 |
 
 ---

@@ -95,6 +95,8 @@ To prevent false conclusions, follow these rules when analyzing traces:
 
 **When to use `--ops`:** Add when you want operational diagnostics alongside quality scores — pact first-try rate, schema query volume, util fail rate, recipe utilization. Automatically included when SKILL detects a multi-model eval batch (Phase 1 Step B).
 
+**Recipe evals always require `--ops`:** If the run key contains `recipe` or `score_names` includes `caw.recipe_searched`, always add `--ops`. Recipe search quality metrics (`library_precision`, `timing patterns`, etc.) are only available with `--ops` — omitting it silently hides core quality signals for these evals.
+
 **When to use `--batch`:** Use instead of running `--key` 4–5 times and manually comparing. SKILL reads the array and renders Phase 2 as a multi-model summary table rather than a single-run stats block.
 
 ---
@@ -242,6 +244,21 @@ Failures by dimension:
   operation_type: <top 3, sorted desc>
   difficulty:     <sorted desc>
   chain:          <sorted desc>
+
+Recipe Search Quality:  (only if --ops used and recipe_search_quality.total_searches > 0)
+  Library precision: <library_precision*100>%  (<correct_hit_count> correct / <classified_hits> classified)
+  Syntax error rate: <syntax_error_rate*100>%  (<syntax_error_count> errors / <total_searches> searches)
+  First-attempt success: <first_attempt_success_rate*100>%
+  --keywords usage: <keywords_usage_rate*100>%
+  Timing patterns: P1=<P1_rate*100>% P2=<P2_rate*100>% P3=<P3_rate*100>%
+
+  ⚠️ Precision is computed by substring matching (e.g., "aave" in recipe name).
+  Sanity-check: scan recipe_search_details[].recipe_returned values and confirm they
+  actually match the task intent — not just the protocol name.
+
+Pact Correlation:  (only if --ops used)
+  token_in errors: <pact_token_in.error_count>  (<pact_token_in.error_rate*100>% of pact submit errors)
+  Pact submit errors: <pact_token_in.pact_submit_errors>
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
 
@@ -287,6 +304,13 @@ Failure dimension changes:
 
 Anomalies:
   <type>: <description>  (or "none detected")
+
+Ops Delta:  (only if --ops used)
+  recipe precision: <ops_delta.recipe_search_quality.library_precision.base> → <compare>  (Δ <delta>)  [↑/↓/→]
+  pact token_in errors: <ops_delta.pact_health.error_count.base> → <compare>  (Δ <delta>)
+  pact_first_submit_success_rate: <delta>  [↑/↓/→]
+  tx_landing_rate: <delta>  [↑/↓/→]
+  (only show fields where delta != 0 or trend != neutral)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
 
