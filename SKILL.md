@@ -87,7 +87,7 @@ To prevent false conclusions, follow these rules when analyzing traces:
 | `<key>` | No | (interactive) | Filesystem key of the run. If omitted, list and ask. |
 | `--compare KEY1 KEY2` | No | — | Compare two runs. KEY1 = baseline, KEY2 = new run. |
 | `--batch KEY1 KEY2 …` | No | — | Analyze multiple runs side-by-side; output JSON array |
-| `--ops` | No | false | Append `ops_metrics` (pact/schema/util/recipe counts per trace) |
+| `--ops` | No | false | Append `ops_metrics` (Type B computed diagnostics: pact health, session progress, recipe quality). **CAW eval only** — Type B metrics are specific to Cobo Agentic Wallet CLI runs; use only when evaluating `caw`-based agents. |
 | `--data-dir` | No | `~/.claude/skills/langfuse-viewer/script/data` | Path to data directory |
 | `--primary-score` | No | (auto-selected) | Score name to use as primary pass/fail signal |
 | `--report-dir` | No | `<data-dir>/../reports/` | Directory to write the markdown report |
@@ -120,13 +120,28 @@ MCP_PROJECT    = caw-sandbox  (default; override with --project if specified)
 
 **Step A — Discover what's available**
 
-Check both sources in parallel:
+First, determine whether MCP (`langfuse-gateway-v2`) is available in this session.
 
-*MCP (always available):*
+**If MCP is available**, check both sources in parallel:
+
+*MCP:*
 Use `list_datasets` MCP tool on `<MCP_PROJECT>` to show available datasets and their item counts.
 
 *Local cache (if exists):*
 ```bash
+python3 <SKILL_BASE_DIR>/analyze_run.py --data-dir <DATA_DIR> --list
+```
+
+**If MCP is NOT available** (no `langfuse-gateway-v2` server configured), use browse.py instead:
+
+```bash
+# List all datasets from Langfuse API directly
+python3 <SKILL_BASE_DIR>/../browse.py --list-datasets
+
+# List runs in a specific dataset
+python3 <SKILL_BASE_DIR>/../browse.py --list-runs <DATASET_NAME>
+
+# Check local cache
 python3 <SKILL_BASE_DIR>/analyze_run.py --data-dir <DATA_DIR> --list
 ```
 
@@ -138,6 +153,7 @@ Once the user picks a run, decide which path to use:
 
 | Condition | Path |
 |-----------|------|
+| MCP not available | **Path B (local)** — always; skip Path A entirely |
 | Run has scores in MCP AND item count ≤ 100 | **Path A (MCP-native)** — no local files needed |
 | Local cache exists for this run | **Path B (local)** — faster, uses cached data |
 | Run not yet scored, or item count > 100 | **Path B (local)** — fetch with browse.py first |
@@ -233,32 +249,40 @@ Result breakdown:   (only if meta.has_grader_results == true)
   ⚠️ PARTIAL: <tiers.partial>  (<pct>%)
   ❌ FAIL:    <tiers.fail>   (<pct>%)
 
-Quality Scores (pass threshold 0.5):
+── Type A: Langfuse Grader Scores ──  (source: trace.scores written by LLM grader)
   <score_name>  mean=<mean>  [<bar>]  pass=<pass_rate>%  grade=<grade or "—">
   (bar = "█"×round(mean*10) + "░"×(10-round(mean*10)))
-
-Operational Metrics:
-  <name>  mean=<mean>  min=<min>  max=<max>
+  (show all scores with kind=="score"; omit kind=="metric")
 
 Failures by dimension:
   operation_type: <top 3, sorted desc>
   difficulty:     <sorted desc>
   chain:          <sorted desc>
 
-Recipe Search Quality:  (only if --ops used and recipe_search_quality.total_searches > 0)
-  Library precision: <library_precision*100>%  (<correct_hit_count> correct / <classified_hits> classified)
-  Syntax error rate: <syntax_error_rate*100>%  (<syntax_error_count> errors / <total_searches> searches)
-  First-attempt success: <first_attempt_success_rate*100>%
-  --keywords usage: <keywords_usage_rate*100>%
-  Timing patterns: P1=<P1_rate*100>% P2=<P2_rate*100>% P3=<P3_rate*100>%
+── Type A: Langfuse Count Metrics ──  (source: trace.scores, kind=="metric")
+  <name>  mean=<mean>  min=<min>  max=<max>
 
-  ⚠️ Precision is computed by substring matching (e.g., "aave" in recipe name).
-  Sanity-check: scan recipe_search_details[].recipe_returned values and confirm they
-  actually match the task intent — not just the protocol name.
+── Type B: Computed Behavior Diagnostics ──  (only if --ops used; source: analyze_run.py from observations)
 
-Pact Correlation:  (only if --ops used)
-  token_in errors: <pact_token_in.error_count>  (<pact_token_in.error_rate*100>% of pact submit errors)
-  Pact submit errors: <pact_token_in.pact_submit_errors>
+  Pact Health:
+    first_submit_success: <pact_first_submit_success_rate*100>%
+    retry_needed: <pact_retry_stats.needed_retry_count> traces  retry_success: <pact_retry_stats.retry_success_rate*100>%
+    error breakdown: missing_flag=<N>  invalid_flag=<N>  json_format=<N>  token_in=<N>  balance=<N>  other=<N>
+    (only show error breakdown if pact_token_in.pact_submit_errors > 0)
+
+  Session Progress:
+    completed: <N>  mid_tx: <N>  pact_only: <N>  pact_failed: <N>  no_pact: <N>
+    tx_landing_rate: <tx_landing_rate*100>%
+
+  Recipe Quality:  (only if recipe_search_quality.total_searches > 0)
+    coverage: <recipe_search_coverage*100>%  precision: <library_precision*100>%  (<correct_hit_count>/<classified_hits>)
+    query quality: high_quality=<high_quality_rate*100>%  avg_score=<avg_query_quality_score>
+    timing: P1=<P1_rate*100>%  P2=<P2_rate*100>%  P3=<P3_rate*100>%
+    ⚠️ Precision is substring match — sanity-check recipe_search_details[].recipe_returned
+
+  Execution:
+    caw_cmds/trace: <caw_commands_per_trace>  duration: <distributions.duration_seconds.mean>s
+    util_fail_rate: <util_fail_rate*100>%  help/trace: <help_queries_per_trace>  schema/trace: <schema_queries_per_trace>
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
 
@@ -306,10 +330,11 @@ Anomalies:
   <type>: <description>  (or "none detected")
 
 Ops Delta:  (only if --ops used)
-  recipe precision: <ops_delta.recipe_search_quality.library_precision.base> → <compare>  (Δ <delta>)  [↑/↓/→]
-  pact token_in errors: <ops_delta.pact_health.error_count.base> → <compare>  (Δ <delta>)
+  recipe precision: <base ops_metrics.recipe_search_quality.library_precision> → <compare>  (Δ <delta>)  [↑/↓/→]
+  pact token_in errors: <base ops_metrics.pact_error_breakdown.token_in> → <compare>  (Δ <delta>)
   pact_first_submit_success_rate: <delta>  [↑/↓/→]
   tx_landing_rate: <delta>  [↑/↓/→]
+  session_stage_distribution: highlight any stage that shifted by ≥2 traces
   (only show fields where delta != 0 or trend != neutral)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
@@ -395,8 +420,14 @@ mkdir -p <REPORT_DIR>
 
 **Sections:**
 - Executive Summary → **Narrative Summary Prompt** from `references/prompts.md`
+- Type A: Score Distribution → fill directly from `RUN_DATA.scores.distributions`
+- Type A: Failure Analysis → fill from `RUN_DATA.failure_signals`
+- Type A: Failing Items → read per-item from `RUN_DATA.items`
+- **Type B: Behavior Diagnostics** (new, only if --ops) → fill from `RUN_DATA.ops_metrics`:
+  - Pact Health: `pact_error_breakdown`, `pact_retry_stats`, `pact_first_submit_success_rate`
+  - Session Progress: `session_stage_distribution` + bar chart
+  - Recipe Quality: `recipe_search_quality` (including `high_quality_rate`, `avg_query_quality_score`)
 - Improvement Directions → **Improvement Directions Prompt** from `references/prompts.md`
-- All other sections → fill from `RUN_DATA` directly
 
 Follow `references/report-template.md` for structure and formatting.
 

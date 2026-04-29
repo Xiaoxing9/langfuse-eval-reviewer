@@ -79,6 +79,76 @@ python3 ~/.claude/skills/langfuse-viewer/script/browse.py \
 
 ---
 
+## Using Without MCP
+
+If your project has no `langfuse-gateway-v2` MCP server configured — only API keys — the tool is fully functional via **Path B (local)**. The MCP server only enables an optional fast path (Path A) that avoids local fetching for small runs. All analysis capabilities are available without it.
+
+### Full workflow with API keys only
+
+**Step 1 — Configure credentials**
+
+Add your API keys to:
+```
+~/.claude/skills/langfuse-viewer/script/.env
+```
+
+```bash
+LANGFUSE_PUBLIC_KEY=pk-lf-...
+LANGFUSE_SECRET_KEY=sk-lf-...
+LANGFUSE_HOST=https://your-langfuse-host
+```
+
+**Step 2 — Discover datasets and runs**
+
+```bash
+BROWSE=~/.claude/skills/langfuse-eval-reviewer/browse.py
+
+# List all datasets
+python3 $BROWSE --list-datasets
+
+# List runs in a dataset
+python3 $BROWSE --list-runs recipe-test-v3
+```
+
+**Step 3 — Fetch to local cache**
+
+```bash
+python3 $BROWSE --fetch recipe-test-v3/eval-oc-recipe-real-doubao-20260425-1805
+```
+
+This downloads the dataset run metadata and all associated traces. Subsequent `analyze_run.py` calls use the local cache — no network needed.
+
+**Step 4 — Analyze**
+
+```bash
+ANALYZE=~/.claude/skills/langfuse-eval-reviewer/analyze_run.py
+DATA=~/.claude/skills/langfuse-viewer/script/data
+
+python3 $ANALYZE --data-dir $DATA --key recipe-test-v3_eval-oc-recipe-real-doubao-20260425-1805 --ops
+```
+
+**Step 5 — Compare runs**
+
+```bash
+python3 $ANALYZE --data-dir $DATA \
+  --compare recipe-test-v3_eval-oc-recipe-with-doubao-20260424-1813 \
+            recipe-test-v3_eval-oc-recipe-real-doubao-20260425-1805 \
+  --ops
+```
+
+### What's unavailable without MCP
+
+| Feature | Status |
+|---------|--------|
+| Dataset/run discovery | ✅ `browse.py --list-datasets` / `--list-runs` |
+| Fetching traces | ✅ `browse.py --fetch` |
+| All analysis (`--key`, `--compare`, `--batch`, `--ops`) | ✅ fully local |
+| Path A (MCP-native load, skips local fetch) | ❌ MCP-only |
+
+Path A is a convenience optimization for small scored runs — it saves the `browse.py --fetch` step. All other functionality is identical.
+
+---
+
 ## CLI Arguments
 
 | Argument | Description |

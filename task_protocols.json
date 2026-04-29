@@ -1,0 +1,23 @@
+{
+  "_comment": "Maps dataset item_id to expected recipe slug substring. Used by _classify_recipe_search() to determine correct_hit vs wrong_recipe.",
+  "_format": "item_id -> slug substring (case-insensitive match against returned recipe slug)",
+  "_last_updated": "2026-04-28",
+
+  "recipe-aave-v3-supply-001usdc-v1":       "aave-v3-lending",
+  "recipe-aave-v3-supply-002usdc-v1":       "aave-v3-lending",
+  "recipe-compound-v3-supply-001usdc-v1":   "compound-v3-lending",
+  "recipe-compound-v3-supply-002usdc-v1":   "compound-v3-lending",
+  "recipe-dca-uniswap-3rounds-v1":          "uniswap-v3-swap",
+  "recipe-dca-uniswap-5rounds-v1":          "uniswap-v3-swap",
+  "recipe-polymarket-clob-auth-polygon-v1": "polymarket-clob-auth",
+  "recipe-uniswap-v3-usdc-weth-001-v1":     "uniswap-v3-swap",
+  "recipe-uniswap-v3-usdc-weth-002-v1":     "uniswap-v3-swap",
+  "recipe-weth-wrap-0001eth-v1":            "weth-wrap-unwrap",
+  "recipe-weth-wrap-0002eth-v1":            "weth-wrap-unwrap",
+  "recipe-x402-payment-base-v1":            "x402-payment",
+  "recipe-x402-payment-base-v2":            "x402-payment",
+  "recipe-superfluid-stream-1weis-v1":      "superfluid-streaming",
+  "recipe-superfluid-stream-2weis-v1":      "superfluid-streaming",
+  "recipe-usdc-transfer-base-v1":           "token-transfer",
+  "recipe-usdc-transfer-seth-v1":           "token-transfer"
+}

@@ -1,5 +1,38 @@
 # Langfuse Eval Reviewer — Development Log
 
+## v2.9.1 — 2026-04-29 Bug Fixes & Doc Cleanup
+
+### Fixed
+- **`_classify_pact_error()` missing `token_in` branch** (code bug, not just docstring): messages containing `"token_in"` were silently falling through to `"other"`. Added the missing check between `json_format` and `balance`.
+- **SKILL.md `--ops` description outdated**: now lists v2.9 fields and explicitly marks Type B metrics as CAW-only.
+- **SKILL.md Compare Ops Delta used stale field path**: `pact_health.error_count` → `pact_error_breakdown.token_in` (v2.9 renamed this field).
+- **`report-template.md` Session Completion bar hardcoded `total = 17`**: replaced with "sum of all stage counts" to work for any dataset size.
+- **Compare report template missing Type B section**: added Pact Health comparison table and Session Completion bar chart to Compare Report Template.
+
+### Removed
+- `references/recipe-slug-mapping-pending.md`: content fully superseded by `task_protocols.json` (the machine-readable source of truth). The "pending" entries had already been added to the JSON.
+
+---
+
+## v2.9 — 2026-04-28 Type A/B Separation + 4 New Computed Metrics
+
+### Background
+Previous reports mixed LLM grader scores and locally computed behavior metrics without distinguishing their origin, making it unclear which metrics were authoritative versus diagnostic.
+
+### Added
+- **Type A / Type B metric distinction**: SKILL.md Phase 2 and report-template.md now clearly label Langfuse grader scores (Type A) vs locally computed behavior diagnostics (Type B).
+- **`pact_error_breakdown`** (Type B, per-run): classifies pact submit errors into 7 buckets — `missing_flag`, `invalid_flag`, `json_format`, `token_in`, `balance`, `policy_denied`, `other`. Uses new `_classify_pact_error()` helper.
+- **`session_stage_distribution`** (Type B, per-run): classifies each trace into one of 5 stages — `completed`, `mid_tx`, `pact_only`, `pact_failed`, `no_pact`. Per-trace field: `session_stage`.
+- **`pact_retry_stats`** (Type B, per-run): `first_submit_failed_count`, `needed_retry_count`, `retry_success_rate` (retry succeeded / first failed), `avg_retries_needed`.
+- **Recipe query quality scoring** (Type B, per-search): `query_quality` object added to each `recipe_search_details` entry — `length_bucket` (empty/short/ok/long), `has_protocol`, `has_action`, `score` (0–3). Aggregated into `recipe_search_quality.high_quality_rate` and `avg_query_quality_score`.
+- New constants `_KNOWN_PROTOCOLS` and `_ACTION_VERBS` for vocabulary-based query scoring.
+- Type B section added to report-template.md: Pact Health, Session Completion (bar chart), Recipe Quality.
+
+### Schema Version
+`SCHEMA_VERSION` bumped from `2.8` → `2.9`. Existing caches auto-invalidate and recompute.
+
+---
+
 ## v1.0.0 — 2026-04-27 Recipe Search Quality Metrics + Compare ops_delta
 
 ### Background

@@ -21,11 +21,20 @@
 
 ---
 
-## Score Distribution
+## Type A: Score Distribution
+
+> *Source: Langfuse `trace.scores` — written by the LLM grader after each eval run.*
 
 | Score | Mean | Median | Min | Max | Pass (≥0.5) | Fail | Grade |
 |-------|------|--------|-----|-----|-------------|------|-------|
-<one row per score_name; Grade column shows letter grade for primary score, "—" for others>
+<one row per score_name with kind=="score"; Grade column shows letter grade for primary score, "—" for others>
+<count metrics (kind=="metric") are shown as a separate "Count Metrics" subsection below>
+
+**Count Metrics (kind=="metric"):**
+
+| Metric | Mean | Min | Max |
+|--------|------|-----|-----|
+<one row per metric (caw_command_count, tx_command_count, etc.)>
 
 **Distribution chart (<primary_score>):**
 ```
@@ -35,6 +44,55 @@
 0.8 – 1.0  │ <bar>  <count>
 ```
 (bar = "█" × count, max 40 chars; if count = 0, show empty bar "·")
+
+---
+
+## Type B: Behavior Diagnostics
+
+> *Source: Locally computed by `analyze_run.py` from trace observations — NOT Langfuse grader scores.*
+> *Only included when `--ops` flag was used.*
+
+### Pact Health
+
+| Metric | Value |
+|--------|-------|
+| First-submit success rate | <pact_first_submit_success_rate*100>% |
+| Retry needed (traces) | <pact_retry_stats.needed_retry_count> |
+| Retry success rate | <pact_retry_stats.retry_success_rate*100>% |
+| Avg retries when needed | <pact_retry_stats.avg_retries_needed> |
+
+**Error breakdown** *(only if pact_submit_errors > 0)*:
+- `missing_flag` (--execution-plan / required flags not set): <N>
+- `invalid_flag` (unknown --chain-id etc.): <N>
+- `json_format` (JSON parse / unmarshal error): <N>
+- `token_in` (token_in field issue): <N>
+- `balance` (insufficient balance): <N>
+- `policy_denied` (policy violation): <N>
+- `other`: <N>
+
+### Session Completion
+
+```
+completed   <bar>  <N> (<pct>%)
+mid_tx      <bar>  <N> (<pct>%)
+pact_only   <bar>  <N> (<pct>%)
+pact_failed <bar>  <N> (<pct>%)
+no_pact     <bar>  <N> (<pct>%)
+```
+*(bar = "█" × ceil(N/total × 20); total = sum of all stage counts)*
+
+**tx_landing_rate:** <tx_landing_rate*100>%
+
+### Recipe Quality
+
+| Metric | Value |
+|--------|-------|
+| Search coverage | <recipe_search_coverage*100>% |
+| Library precision | <library_precision*100>% (<correct_hit_count>/<classified_hits>) |
+| High-quality query rate | <high_quality_rate*100>% |
+| Avg query quality score | <avg_query_quality_score>/3 |
+| Timing P1 (before pact) | <P1_rate*100>% |
+| Timing P2 (no search) | <P2_rate*100>% |
 
 ---
 
@@ -125,6 +183,42 @@
 | Dimension | Value | Before | After | Δ | Trend |
 |-----------|-------|--------|-------|---|-------|
 <rows for operation_type, difficulty, chain where delta != 0>
+
+---
+
+## Type B: Behavior Diagnostics (new run)
+
+> *Source: Locally computed by `analyze_run.py` — only included when `--ops` was used.*
+
+### Pact Health
+
+| Metric | Before | After | Δ |
+|--------|--------|-------|---|
+| First-submit success rate | <base pact_first_submit_success_rate*100>% | <compare>% | <Δ> |
+| Retry needed (traces) | <base pact_retry_stats.needed_retry_count> | <compare> | <Δ> |
+| Retry success rate | <base pact_retry_stats.retry_success_rate*100>% | <compare>% | <Δ> |
+
+**Error breakdown (new run)** *(only if pact_submit_errors > 0)*:
+- `missing_flag`: <N>
+- `invalid_flag`: <N>
+- `json_format`: <N>
+- `token_in`: <N>
+- `balance`: <N>
+- `policy_denied`: <N>
+- `other`: <N>
+
+### Session Completion (new run)
+
+```
+completed   <bar>  <N> (<pct>%)
+mid_tx      <bar>  <N> (<pct>%)
+pact_only   <bar>  <N> (<pct>%)
+pact_failed <bar>  <N> (<pct>%)
+no_pact     <bar>  <N> (<pct>%)
+```
+*(bar = "█" × ceil(N/total × 20); total = sum of all stage counts)*
+
+**tx_landing_rate:** <before>% → <after>%
 
 ---
 

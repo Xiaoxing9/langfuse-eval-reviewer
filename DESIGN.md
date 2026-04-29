@@ -1,9 +1,82 @@
 # analyze_run.py 重设计文档
 
-**版本:** 2.5
-**日期:** 2026-04-25
-**状态:** Design (Wave 4 缓存策略待 review)
+**版本:** 2.9
+**日期:** 2026-04-28
+**状态:** Implemented
 **作者:** Claude Code
+
+---
+
+## v2.9 变更记录 (2026-04-28)
+
+### 两类指标的明确区分
+
+**Type A — Langfuse trace.scores（grader 写入）**
+- 通过 `trace.scores` 读取，由 LLM grader 评分
+- 包含：e2e_composite, s1/s2/s3 维度, task_completion, efficiency, recipe_searched 等
+- 在 SKILL.md Phase 2 标注为 "Type A: Langfuse Grader Scores"
+
+**Type B — analyze_run.py 本机计算**
+- 从 trace observations 的 SPAN 数据中解析
+- 在 SKILL.md Phase 2 标注为 "Type B: Computed Behavior Diagnostics"
+- 在 report-template.md 中有独立的 "Type B: Behavior Diagnostics" 章节
+
+### 新增 v2.9 计算字段
+
+**1. `pact_error_breakdown`（per-run聚合）**
+
+按错误消息分类 pact submit 失败原因：
+- `missing_flag`: "required flag not set"（--execution-plan 缺失）
+- `invalid_flag`: "unknown flag/command"（--chain-id 等无效 flag）
+- `json_format`: "invalid JSON/unmarshal"（JSON 格式错误）
+- `token_in`: "token_in" 字段问题
+- `balance`: "insufficient balance"
+- `policy_denied`: policy 拒绝
+- `other`: 其他
+
+函数：`_classify_pact_error(message: str) -> str`
+常量：`_KNOWN_PROTOCOLS`, `_ACTION_VERBS`
+
+**2. `session_stage_distribution`（per-run聚合）**
+
+分类每个 trace 到达哪一阶段：
+- `completed`: pact 创建 + tx 提交 + tx Success
+- `mid_tx`: tx 提交但最后一个 tx 为 error
+- `pact_only`: pact 成功但没有 tx 调用
+- `pact_failed`: 所有 pact submit 都失败
+- `no_pact`: 未提交任何 pact
+
+per-trace 字段：`session_stage: str`
+
+**3. `pact_retry_stats`（per-run聚合）**
+
+运营层对比：首次 vs 重试 pact 成功率：
+- `needed_retry_count`: 需要重试的 trace 数
+- `retry_success_rate`: 重试成功率（复用 pact_first_submit_success_rate 分母）
+- `avg_retries_needed`: 需要重试时平均重试次数
+
+per-trace 字段：`pact_retry_needed: bool`, `pact_retry_count: int`
+
+**4. recipe query 质量分（`high_quality_rate` + `avg_query_quality_score`）**
+
+在每个 recipe_search_details 条目中增加 `query_quality` 对象：
+```json
+{
+  "length_bucket": "empty|short|ok|long",
+  "has_protocol": true,
+  "has_action": false,
+  "score": 2
+}
+```
+score = has_protocol(0/1) + has_action(0/1) + length_ok(0/1)，最高 3 分。
+
+聚合到 `recipe_search_quality`：
+- `high_quality_rate`: score ≥ 2 的搜索占比
+- `avg_query_quality_score`: 平均 score
+
+### 缓存版本
+
+SCHEMA_VERSION bumped from "2.8" → "2.9"。所有旧 per-trace 和 per-run 缓存将自动失效并重新计算。
 
 ---
 
@@ -814,14 +887,4 @@ python3 my_custom_analysis.py sequences.json
 
 ## 变更历史
 
-
-| 版本 | 日期 | 变更 |
-|------|------|------|
-| 1.0 | 2026-04-24 | 初始设计（analyze_run.py v1） |
-| 2.0 | 2026-04-25 | 重设计：Command sequence + pattern 检测 |
-| 2.1 | 2026-04-25 | 合并缺口 B/C 为统一的"分析层"；去掉独立的 ExecutionPhase 模块；简化为两层架构（数据层 + 分析层）|
-| 2.2 | 2026-04-25 | Review 修正：ops_metrics 基于 sequence 聚合；status 判断规则表；error_recovery → error_then_help（时序共现）；GENERATION 排除决定 |
-| 2.3 | 2026-04-25 | 数据验证修正：P3 repeated_commands 拆分为 same_args vs diff_args，聚合指标改为 repeated_same_args_rate；P4 halt_point 增加"全部失败"条件（retry ≠ halt）；记录两个误判来源及修复方案 |
-| 2.4 | 2026-04-25 | Wave 3：新增 4 个评测对比指标（pact_first_submit_success_rate / recipe_search_coverage / tx_landing_rate / caw_commands_per_trace），用于跨批次验证 SKILL.md 改动效果 |
-| 2.5 | 2026-04-25 | Wave 4：两层缓存和持久化设计（per-trace commands.json + per-run analysis.json），默认自动缓存，支持 --no-cache 强制重算，schema_version 版本控制 |
-| 2.7 | 2026-04-27 | Wave 5：Recipe search 质量指标（`recipe_search_quality` + `recipe_timing` + `pact_token_in`）；`_classify_recipe_search()` 分类器（correct_hit/wrong_recipe/hit_unverified/syntax_error/no_results/other_error）；`TASK_EXPECTED_PROTOCOL` 可扩展（内建 + `task_protocols.json` 外部配置）；修复 pact submit 输出为多 JSON 对象拼接字符串时 `json.loads()` 失败问题（改用 `raw_decode()`）；compare 模式支持 `--ops`（base_ops_metrics + compare ops_metrics） |
+详见 [CHANGELOG.md](./CHANGELOG.md)。
